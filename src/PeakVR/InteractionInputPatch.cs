@@ -41,9 +41,9 @@ internal static class InteractionInputPatch
 
             // Spectator: cycle the followed player. The game normally reads spectateLeft/Right from the
             // slot back/forward actions, which our VR input doesn't drive — inject them from X / A.
-            if (VRControls.LeftPrimary.WasPressedThisFrame())
+            if (VRControls.CrouchWasPressed())
                 __instance.spectateLeftWasPressed = true;
-            if (VRControls.RightPrimary.WasPressedThisFrame())
+            if (VRControls.JumpWasPressed())
                 __instance.spectateRightWasPressed = true;
 
             // Right stick Y zooms the spectator camera closer / farther (game reads scroll*IsPressed).
@@ -90,13 +90,13 @@ internal static class InteractionInputPatch
         // gamepad-scheme switching can't release the jump mid-move.
         __instance.jumpWasPressed = false;
         __instance.jumpIsPressed = false;
-        if (VRControls.RightPrimary.WasPressedThisFrame())
+        if (VRControls.JumpWasPressed())
             __instance.jumpWasPressed = true;
-        if (VRControls.RightPrimary.IsPressed())
+        if (VRControls.JumpIsPressed())
             __instance.jumpIsPressed = true;
 
         // Right thumbstick click = ping.
-        if (VRControls.Stash.WasPressedThisFrame())
+        if (VRControls.PingWasPressed())
             __instance.pingWasPressed = true;
 
         // B (right secondary) = hold / unhold the selected item.
@@ -155,14 +155,14 @@ internal static class InteractionInputPatch
 
         // Sprint (left-stick click). Inject the edge too so climbing lunge (RPCA_ClimbJump) arms —
         // it needs sprintWasPressed to set sprintHasBeenPressedSinceClimb, not just sprintIsPressed.
-        if (VRControls.Sprint.WasPressedThisFrame())
+        if (VRControls.SprintWasPressed())
             __instance.sprintWasPressed = true;
-        if (VRControls.Sprint.IsPressed())
+        if (VRControls.SprintIsPressed())
             __instance.sprintIsPressed = true;
 
         // X (left primary): if crouched (toggle or physical), STAND UP and take the current head
         // height as the new standing baseline; otherwise crouch. Physical bend-crouch still works.
-        if (VRControls.LeftPrimary.WasPressedThisFrame())
+        if (VRControls.CrouchWasPressed())
         {
             if (crouchToggle || VRHeadRig.Crouching)
             {

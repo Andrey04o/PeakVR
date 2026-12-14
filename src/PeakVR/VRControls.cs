@@ -6,6 +6,12 @@ namespace PeakVR;
 internal static class VRControls
 {
     private const float FallbackDeadzone = 0.15f;
+    private const int PadNone = 0;
+    private const int PadUp = 1;
+    private const int PadDown = -1;
+
+    private static int leftPadRegion;
+    private static int rightPadRegion;
 
     public static InputAction MoveStick { get; private set; }
     public static InputAction TurnStick { get; private set; }
@@ -26,13 +32,26 @@ internal static class VRControls
     public static InputAction Pause { get; private set; }
     public static InputAction Sprint { get; private set; }
     public static InputAction Stash { get; private set; }
+    public static InputAction LeftPad { get; private set; }
+    public static InputAction RightPad { get; private set; }
+    public static InputAction LeftPadClick { get; private set; }
+    public static InputAction RightPadClick { get; private set; }
 
     public static void Init()
     {
         MoveStick = new InputAction("VR Move", InputActionType.Value, expectedControlType: "Vector2");
         Bind(MoveStick, "LeftHand", "thumbstick");
+        Bind(MoveStick, "LeftHand", "trackpad");
         TurnStick = new InputAction("VR Turn", InputActionType.Value, expectedControlType: "Vector2");
         Bind(TurnStick, "RightHand", "thumbstick");
+        Bind(TurnStick, "RightHand", "trackpad");
+
+        LeftPad = new InputAction("VR LeftPad", InputActionType.Value, expectedControlType: "Vector2");
+        Bind(LeftPad, "LeftHand", "trackpad");
+        RightPad = new InputAction("VR RightPad", InputActionType.Value, expectedControlType: "Vector2");
+        Bind(RightPad, "RightHand", "trackpad");
+        LeftPadClick = Button("VR LeftPadClick", "LeftHand", "trackpadClicked");
+        RightPadClick = Button("VR RightPadClick", "RightHand", "trackpadClicked");
 
         LeftGrip = Button("VR LeftGrip", "LeftHand", "gripPressed");
         RightGrip = Button("VR RightGrip", "RightHand", "gripPressed");
@@ -49,7 +68,10 @@ internal static class VRControls
         LeftThumbTouch = Touch("VR LeftThumbTouch", "LeftHand");
         RightThumbTouch = Touch("VR RightThumbTouch", "RightHand");
 
+        RightSecondary.AddBinding("<ViveController>{RightHand}/menu");
+
         Pause = Button("VR Pause", "LeftHand", "secondaryButton");
+        Pause.AddBinding("<ViveController>{LeftHand}/menu");
 
         Sprint = Button("VR Sprint", "LeftHand", "thumbstickClicked");
         Sprint.AddBinding("<XRController>{LeftHand}/thumbstickpressed");
@@ -75,6 +97,10 @@ internal static class VRControls
         Pause.Enable();
         Sprint.Enable();
         Stash.Enable();
+        LeftPad.Enable();
+        RightPad.Enable();
+        LeftPadClick.Enable();
+        RightPadClick.Enable();
     }
 
     public static void Bind(InputAction action, string hand, string control)
@@ -112,7 +138,45 @@ internal static class VRControls
         InputAction action = new InputAction(name, InputActionType.PassThrough);
         action.AddBinding($"<XRController>{{{hand}}}/primaryTouched");
         action.AddBinding($"<XRController>{{{hand}}}/secondaryTouched");
+        action.AddBinding($"<XRController>{{{hand}}}/trackpadTouched");
+        action.AddBinding($"<{OpenVRInput.Layout}>{{{hand}}}/trackpadTouched");
         return action;
+    }
+
+    public static bool SprintWasPressed() => Sprint.WasPressedThisFrame() || PadWasPressed(true, PadUp);
+    public static bool SprintIsPressed() => Sprint.IsPressed() || PadIsPressed(true, PadUp);
+    public static bool CrouchWasPressed() => LeftPrimary.WasPressedThisFrame() || PadWasPressed(true, PadDown);
+    public static bool PingWasPressed() => Stash.WasPressedThisFrame() || PadWasPressed(false, PadUp);
+    public static bool JumpWasPressed() => RightPrimary.WasPressedThisFrame() || PadWasPressed(false, PadDown);
+    public static bool JumpIsPressed() => RightPrimary.IsPressed() || PadIsPressed(false, PadDown);
+
+    private static bool PadWasPressed(bool isLeft, int region) =>
+        (isLeft ? LeftPadClick : RightPadClick).WasPressedThisFrame() && PadRegion(isLeft) == region;
+
+    private static bool PadIsPressed(bool isLeft, int region) =>
+        (isLeft ? LeftPadClick : RightPadClick).IsPressed() && PadRegion(isLeft) == region;
+
+    private static int PadRegion(bool isLeft)
+    {
+        InputAction click = isLeft ? LeftPadClick : RightPadClick;
+        if (click.WasPressedThisFrame())
+        {
+            float y = (isLeft ? LeftPad : RightPad).ReadValue<Vector2>().y;
+            int region = y >= 0f ? PadUp : PadDown;
+            if (isLeft)
+                leftPadRegion = region;
+            else
+                rightPadRegion = region;
+        }
+        else if (!click.IsPressed())
+        {
+            if (isLeft)
+                leftPadRegion = PadNone;
+            else
+                rightPadRegion = PadNone;
+        }
+
+        return isLeft ? leftPadRegion : rightPadRegion;
     }
 
     public static float GripValue(bool isLeft)
@@ -142,7 +206,9 @@ internal static class VRControls
     }
 
     public static Vector2 Move() =>
-        Deadzoned(MoveStick, Plugin.Config != null ? Plugin.Config.MoveDeadzone.Value : FallbackDeadzone);
+        PadIsPressed(true, PadDown)
+            ? Vector2.zero
+            : Deadzoned(MoveStick, Plugin.Config != null ? Plugin.Config.MoveDeadzone.Value : FallbackDeadzone);
 
     public static Vector2 Turn() =>
         Deadzoned(TurnStick, Plugin.Config != null ? Plugin.Config.TurnDeadzone.Value : FallbackDeadzone);

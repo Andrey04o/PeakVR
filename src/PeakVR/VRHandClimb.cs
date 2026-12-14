@@ -24,6 +24,8 @@ internal class VRClimbHand
     public bool HasShoulder;
     public Vector3 PalmLast;
     public bool IsPalmLastValid;
+    public Vector3 ReachLast;
+    public bool IsReachLastValid;
     public bool IsRope;
     public Rope Rope;
     public float Percent;
@@ -87,6 +89,7 @@ internal class VRClimbHand
         IsHandle = false;
         Handle = null;
         GripCollider = null;
+        IsReachLastValid = false;
     }
 }
 
@@ -110,6 +113,7 @@ internal static class VRHandClimb
     private const float BodyNormalDistance = 0.4f;
     private const float FloorAngle = 50f;
     private const float LedgeHeight = 0.5f;
+    private const float TiredOverhangAngle = 60f;
     private const float SlideProbe = 0.15f;
     private const float InputSpeed = 1.5f;
     private const float HandFollowTime = 0.05f;
@@ -393,7 +397,7 @@ internal static class VRHandClimb
             return true;
         if (data.currentRagdollControll < 0.25f)
             return true;
-        return VRControls.RightPrimary != null && VRControls.RightPrimary.WasPressedThisFrame();
+        return VRControls.RightPrimary != null && VRControls.JumpWasPressed();
     }
 
     private static bool IsHangValid(Character c)
@@ -893,6 +897,8 @@ internal static class VRHandClimb
         if (!isFound)
             isFound = CastBest(c, palm, controller.forward, SphereRadius, RayDistance, out hit);
         if (!isFound)
+            return false;
+        if (IsTiredOverhang(c, hit.normal, hit.collider))
             return false;
 
         VRClimbHand other = hand == Left ? Right : Left;
@@ -1679,6 +1685,12 @@ internal static class VRHandClimb
         c.data.isGrounded = false;
         c.data.sinceClimb = 0f;
         bool isTired = c.OutOfStamina();
+        if (isTired)
+        {
+            ReleaseTiredOverhang(c);
+            if (!IsHolding)
+                return;
+        }
         ClimbModifierSurface climbMod = GetWallMod(out bool isOnlySlide);
         c.data.climbMod = climbMod;
         if (climbMod != null)
@@ -1703,6 +1715,12 @@ internal static class VRHandClimb
         }
 
         Vector3 torso = c.TorsoPos();
+        Vector3 normal = GetBodyNormal(c);
+        float power = Mathf.Clamp01(c.data.staminaMod);
+        bool isUpBlocked = isTired || isOnlySlide;
+        WeakenReach(c, Left, normal, power, isUpBlocked);
+        WeakenReach(c, Right, normal, power, isUpBlocked);
+
         Vector3 delta = Vector3.zero;
         int count = 0;
         if (Left.IsGripping && Left.GripCollider != null && Left.HasShoulder)
@@ -1726,7 +1744,6 @@ internal static class VRHandClimb
         c.AddForce((velocityTarget - velocity) * VelocityGain);
         RecordVelocity(velocityTarget);
 
-        Vector3 normal = GetBodyNormal(c);
         c.data.climbNormal = normal;
         c.data.climbPos = torso + delta - normal * BodyNormalDistance;
 
@@ -1738,6 +1755,68 @@ internal static class VRHandClimb
 
         Left.Residual = Vector3.MoveTowards(Left.Residual, Vector3.zero, ResidualRelax * dt);
         Right.Residual = Vector3.MoveTowards(Right.Residual, Vector3.zero, ResidualRelax * dt);
+    }
+
+    private static void WeakenReach(Character c, VRClimbHand hand, Vector3 normal, float power, bool isUpBlocked)
+    {
+        Transform pose = hand.Controller != null ? hand.Controller.parent : null;
+        Transform rig = pose != null ? pose.parent : null;
+        if (!IsWallHand(hand) || rig == null)
+        {
+            hand.IsReachLastValid = false;
+            return;
+        }
+
+        Vector3 reach = pose.localPosition;
+        Vector3 move = rig.TransformVector(reach - hand.ReachLast);
+        bool isValid = hand.IsReachLastValid;
+        hand.ReachLast = reach;
+        hand.IsReachLastValid = true;
+        if (!isValid || power >= 1f)
+            return;
+
+        Vector3 slip = Vector3.ProjectOnPlane(move, normal);
+        Vector3 up = Vector3.ProjectOnPlane(Vector3.up, normal);
+        if (up.sqrMagnitude > 1e-4f)
+        {
+            up.Normalize();
+            float lift = Vector3.Dot(slip, up);
+            if (lift > 0f || isUpBlocked)
+                slip -= up * lift;
+        }
+        if (slip.sqrMagnitude < 1e-10f)
+            return;
+
+        SlipHand(c, hand, slip * (1f - power));
+    }
+
+    private static bool IsTiredOverhang(Character c, Vector3 normal, Collider collider)
+    {
+        if (!c.OutOfStamina())
+            return false;
+
+        float angle = Vector3.Angle(normal, Vector3.up);
+        ClimbModifierSurface climbMod = collider != null ? collider.GetComponent<ClimbModifierSurface>() : null;
+        if (climbMod != null)
+            angle = climbMod.OverrideClimbAngle(c, angle);
+        return angle - 90f > TiredOverhangAngle;
+    }
+
+    private static void ReleaseTiredOverhang(Character c)
+    {
+        bool isLeft = ReleaseTiredOverhang(c, Left);
+        bool isRight = ReleaseTiredOverhang(c, Right);
+        if (isLeft || isRight)
+            Log("out of stamina on an overhang - let go");
+    }
+
+    private static bool ReleaseTiredOverhang(Character c, VRClimbHand hand)
+    {
+        if (!IsWallHand(hand) || !IsTiredOverhang(c, hand.Normal, hand.GripCollider))
+            return false;
+
+        Release(c, hand);
+        return true;
     }
 
     private static void UseStamina(Character c, float speed, Vector3 normal, ClimbModifierSurface climbMod, float dt)
@@ -1900,7 +1979,19 @@ internal static class VRHandClimb
         if (down.sqrMagnitude < 1e-4f)
             return;
 
-        Vector3 anchor = hand.GetAnchor() + down.normalized * distance;
+        SlipHand(c, hand, down.normalized * distance);
+    }
+
+    private static void SlipHand(Character c, VRClimbHand hand, Vector3 offset)
+    {
+        if (!hand.IsGripping || hand.GripCollider == null || hand.IsObject)
+            return;
+
+        offset = Vector3.ProjectOnPlane(offset, hand.Normal);
+        if (offset.sqrMagnitude < 1e-10f)
+            return;
+
+        Vector3 anchor = hand.GetAnchor() + offset;
         Vector3 origin = anchor + hand.Normal * SlideProbe;
         if (!Physics.Raycast(origin, -hand.Normal, out RaycastHit hit, SlideProbe * 2f,
                 HelperFunctions.terrainMapMask, QueryTriggerInteraction.Ignore))

@@ -9,7 +9,7 @@ using Valve.VR;
 
 namespace PeakVR;
 
-[StructLayout(LayoutKind.Explicit, Size = 20)]
+[StructLayout(LayoutKind.Explicit, Size = 28)]
 internal struct OpenVRControllerState : IInputStateTypeInfo
 {
     public FourCC format => new FourCC('P', 'V', 'R', 'O');
@@ -29,7 +29,12 @@ internal struct OpenVRControllerState : IInputStateTypeInfo
     [InputControl(name = "gripPressed", layout = "Button", bit = 3)]
     [InputControl(name = "thumbstickClicked", layout = "Button", bit = 4)]
     [InputControl(name = "thumbstickTouched", layout = "Button", bit = 5)]
+    [InputControl(name = "trackpadClicked", layout = "Button", bit = 6)]
+    [InputControl(name = "trackpadTouched", layout = "Button", bit = 7)]
     [FieldOffset(16)] public uint buttons;
+
+    [InputControl(name = "trackpad", layout = "Vector2")]
+    [FieldOffset(20)] public Vector2 trackpad;
 }
 
 [InputControlLayout(stateType = typeof(OpenVRControllerState), displayName = "PeakVR OpenVR Controller")]
@@ -74,6 +79,7 @@ internal static class OpenVRInput
         public OpenVRController device;
         public uint index = OpenVR.k_unTrackedDeviceIndexInvalid;
         public bool knuckles;
+        public bool wand;
         public bool trigger;
         public bool grip;
     }
@@ -209,7 +215,10 @@ internal static class OpenVRInput
         int stickBit = hand.knuckles ? ButtonAxis3 : ButtonAxis0;
         int primaryBit = hand.knuckles ? ButtonGrip : ButtonA;
 
-        state.thumbstick = new Vector2(stick.x, stick.y);
+        if (hand.wand)
+            state.trackpad = new Vector2(stick.x, stick.y);
+        else
+            state.thumbstick = new Vector2(stick.x, stick.y);
         state.trigger = raw.rAxis1.x;
         state.grip = raw.rAxis2.x;
 
@@ -221,8 +230,9 @@ internal static class OpenVRInput
         if (Bit(pressed, ButtonApplicationMenu)) buttons |= 1u << 1;
         if (hand.trigger) buttons |= 1u << 2;
         if (hand.grip) buttons |= 1u << 3;
-        if (Bit(pressed, stickBit)) buttons |= 1u << 4;
-        if (Bit(touched, stickBit)) buttons |= 1u << 5;
+        int padShift = hand.wand ? 6 : 4;
+        if (Bit(pressed, stickBit)) buttons |= 1u << padShift;
+        if (Bit(touched, stickBit)) buttons |= 1u << (padShift + 1);
         state.buttons = buttons;
     }
 
@@ -233,6 +243,7 @@ internal static class OpenVRInput
         string type = StringProperty(system, index, ETrackedDeviceProperty.Prop_ControllerType_String);
         string model = StringProperty(system, index, ETrackedDeviceProperty.Prop_ModelNumber_String);
         hand.knuckles = type == "knuckles";
+        hand.wand = type == "vive_controller";
 
         Plugin.Log.LogInfo($"[PeakVR][OpenVR] {hand.role} controller: device {index}, type '{type}', model '{model}'");
     }

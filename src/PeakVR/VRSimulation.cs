@@ -46,7 +46,7 @@ internal struct VRSimHmdState : IInputStateTypeInfo
     [FieldOffset(104)] public Quaternion centerEyeRotation;
 }
 
-[StructLayout(LayoutKind.Explicit, Size = 52)]
+[StructLayout(LayoutKind.Explicit, Size = 60)]
 internal struct VRSimControllerState : IInputStateTypeInfo
 {
     public FourCC format => new FourCC('P', 'V', 'S', 'C');
@@ -63,6 +63,7 @@ internal struct VRSimControllerState : IInputStateTypeInfo
     [InputControl(name = "primaryTouched", layout = "Button", bit = 6)]
     [InputControl(name = "secondaryTouched", layout = "Button", bit = 7)]
     [InputControl(name = "thumbstickTouched", layout = "Button", bit = 8)]
+    [InputControl(name = "trackpadClicked", layout = "Button", bit = 9)]
     [FieldOffset(4)] public uint buttons;
 
     [InputControl(name = "devicePosition", layout = "Vector3")]
@@ -79,6 +80,9 @@ internal struct VRSimControllerState : IInputStateTypeInfo
 
     [InputControl(name = "grip", layout = "Axis")]
     [FieldOffset(48)] public float grip;
+
+    [InputControl(name = "trackpad", layout = "Vector2")]
+    [FieldOffset(52)] public Vector2 trackpad;
 }
 
 [InputControlLayout(stateType = typeof(VRSimHmdState), displayName = "PeakVR Simulated HMD")]
@@ -132,6 +136,8 @@ internal class VRSimHand
     public bool IsSecondary;
     public bool IsStickClick;
     public bool IsThumbTouch;
+    public Vector2 Pad;
+    public bool IsPadClick;
 
     public VRSimHand(Vector3 position)
     {
@@ -147,6 +153,8 @@ internal class VRSimHand
         IsSecondary = false;
         IsStickClick = false;
         IsThumbTouch = false;
+        Pad = Vector2.zero;
+        IsPadClick = false;
     }
 }
 
@@ -270,6 +278,7 @@ internal static class VRSimulation
         if (hand.Grip >= PressThreshold) buttons |= 1u << 4;
         if (hand.IsStickClick) buttons |= 1u << 5;
         if (hand.IsThumbTouch) buttons |= (1u << 6) | (1u << 8);
+        if (hand.IsPadClick) buttons |= 1u << 9;
 
         VRSimControllerState state = new VRSimControllerState();
         state.trackingState = TrackingAll;
@@ -279,6 +288,7 @@ internal static class VRSimulation
         state.thumbstick = hand.Stick;
         state.trigger = hand.Trigger;
         state.grip = hand.Grip;
+        state.trackpad = hand.Pad;
         return state;
     }
 }
