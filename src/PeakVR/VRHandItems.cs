@@ -185,7 +185,6 @@ internal class VRHandItems : MonoBehaviour
     private Item rightParked;
     private float rightParkedSince;
     private Joint rightLooseJoint;
-    private Item othersHeld;
 
     public static bool Enabled => Plugin.Config != null && Plugin.Config.ImmersiveHands.Value;
 
@@ -282,10 +281,16 @@ internal class VRHandItems : MonoBehaviour
         GameObject spawned = PhotonNetwork.Instantiate("0_Items/" + slot.GetPrefabName(), bone.position, bone.rotation, 0);
         Item item = spawned != null ? spawned.GetComponent<Item>() : null;
         if (item == null || item.photonView == null)
+        {
+            if (spawned != null && spawned.GetComponent<PhotonView>() != null)
+                PhotonNetwork.Destroy(spawned);
+            VRItemOwnership.Log($"left take from slot {slotID} spawned no item - vanilla equip");
             return false;
+        }
 
         item.photonView.RPC("SetItemInstanceDataRPC", RpcTarget.All, slot.data);
         character.player.EmptySlot(Optionable<byte>.Some(slotID));
+        VRItemOwnership.Log($"left take from slot {slotID} spawned {VRItemOwnership.Describe(item)}");
 
         isLeftGripCaptured = VRGripProfiles.TryGetHandPose(item, true, out leftGripDir, out leftGripRot);
         if (!isLeftGripCaptured)
@@ -427,12 +432,18 @@ internal class VRHandItems : MonoBehaviour
     private bool SpawnLeftover(Item prefab, Character character)
     {
         if (leftLeftoverId < 0 || prefab.itemID != leftLeftoverId)
+        {
+            VRItemOwnership.Log($"leftover '{prefab.name}' id {prefab.itemID} not for the left hand - vanilla spawn");
             return false;
+        }
 
         leftLeftoverId = -1;
         if (Time.time - leftLeftoverSince > LeftoverTimeout || leftItem != null || leftPending != null
             || VRHandClimb.IsGripping(true) || Incapacitated(character))
+        {
+            VRItemOwnership.Log($"leftover '{prefab.name}' id {prefab.itemID} - left hand busy or late, vanilla spawn");
             return false;
+        }
 
         Rigidbody bone = character.GetBodypartRig(BodypartType.Hand_L);
         if (bone == null)
@@ -441,7 +452,14 @@ internal class VRHandItems : MonoBehaviour
         GameObject spawned = PhotonNetwork.Instantiate("0_Items/" + prefab.gameObject.name, bone.position, bone.rotation, 0);
         Item item = spawned != null ? spawned.GetComponent<Item>() : null;
         if (item == null)
+        {
+            if (spawned != null && spawned.GetComponent<PhotonView>() != null)
+                PhotonNetwork.Destroy(spawned);
+            VRItemOwnership.Log($"leftover '{prefab.name}' spawned no item - vanilla spawn");
             return false;
+        }
+
+        VRItemOwnership.Log($"leftover spawned {VRItemOwnership.Describe(item)} in the left hand");
 
         isLeftGripCaptured = VRGripProfiles.TryGetHandPose(item, true, out leftGripDir, out leftGripRot);
         AttachLeft(character, item, false);
@@ -1043,7 +1061,7 @@ internal class VRHandItems : MonoBehaviour
         Capture(item);
         isRightRequested = true;
 
-        if (item.photonView.IsMine)
+        if (item.photonView.IsMine || (PhotonNetwork.InRoom && !PhotonNetwork.IsMasterClient))
         {
             Equip(character, item);
             return;
@@ -1187,6 +1205,7 @@ internal class VRHandItems : MonoBehaviour
         if (bone == null || item == null || item.rig == null)
             return;
 
+        VRItemOwnership.Track(item, false, "right hand outside the inventory");
         bool isShared = item == leftItem;
         if (!isKeepPose && !isShared)
         {
@@ -1347,6 +1366,7 @@ internal class VRHandItems : MonoBehaviour
         character.player.EmptySlot(Optionable<byte>.Some(slotId));
         item.SetState(ItemState.Ground);
         VRNetworking.SendGround(item);
+        VRItemOwnership.Track(item, true, "right hand loosened");
 
         isRightGripped = false;
         isRightSliding = false;
@@ -1741,6 +1761,7 @@ internal class VRHandItems : MonoBehaviour
         if (bone == null || item == null || item.rig == null)
             return;
 
+        VRItemOwnership.Track(item, false, "left hand");
         if (!isSecond)
         {
             Quaternion wantRot = item.transform.rotation;
@@ -1876,6 +1897,7 @@ internal class VRHandItems : MonoBehaviour
 
         VRItemUse.ClearRopeHold(item);
         item.GetComponent<ItemPhysicsSyncer>()?.ForceSyncForFrames();
+        VRItemOwnership.Log($"left hand let go: {VRItemOwnership.Describe(item)} at {VRItemOwnership.Pos(item.transform.position)}, {velocity.magnitude:F1} m/s");
         Log($"left released '{item.name}' at {velocity.magnitude:F1}m/s");
     }
 
@@ -1891,17 +1913,14 @@ internal class VRHandItems : MonoBehaviour
         if (!isKeepPose)
             CaptureLeft(character, item);
 
-        if (othersHeld != null && othersHeld != item)
-            StepOthersHeld(character);
-
         SuppressStashDestroy = true;
-        items.EquipSlotRpc(-1, -1);
+        character.photonView.RPC("EquipSlotRpc", RpcTarget.All, -1, -1);
         SuppressStashDestroy = false;
-        othersHeld = item;
 
         character.player.EmptySlot(Optionable<byte>.Some(slotId));
         item.SetState(ItemState.Ground);
         VRNetworking.SendGround(item);
+        VRItemOwnership.Track(item, true, "moved from the right to the left hand");
 
         if (item.rig != null)
             item.rig.useGravity = false;
@@ -1912,42 +1931,28 @@ internal class VRHandItems : MonoBehaviour
             AttachLeft(character, item, false);
 
         character.refs.afflictions?.UpdateWeight();
-        Log($"moved '{item.name}' from the right to the left hand (other players still see it in the right hand)");
+        Log($"moved '{item.name}' from the right to the left hand");
     }
 
     public static void ForgetOthersHeld(Item item)
     {
-        if (instance != null && item != null && instance.othersHeld == item)
-            instance.othersHeld = null;
+        VRItemOwnership.Forget(item);
     }
 
-    private void StepOthersHeld(Character character)
+    private static void StepOthersHeld(Character character)
     {
-        if (othersHeld == null)
-        {
-            othersHeld = null;
-            return;
-        }
-
-        if (character != null && character.data != null && othersHeld == character.data.currentItem)
-        {
-            othersHeld = null;
-            return;
-        }
-
-        if (othersHeld == leftItem || othersHeld == rightLoose || !othersHeld.gameObject.activeInHierarchy)
-            return;
-
-        Item item = othersHeld;
-        othersHeld = null;
-        if (item.itemState == ItemState.Ground && character != null)
-            RespawnForOthers(character, item);
+        VRItemOwnership.Step(character);
     }
 
-    private static void RespawnForOthers(Character character, Item item)
+    private static bool CanRespawn(Item item)
+    {
+        return item != null && item.photonView != null && item.photonView.IsMine && ItemDatabase.TryGetItem(item.itemID, out _);
+    }
+
+    internal static Item RespawnForOthers(Character character, Item item)
     {
         if (item.photonView == null || !item.photonView.IsMine || !ItemDatabase.TryGetItem(item.itemID, out Item prefab))
-            return;
+            return null;
 
         Vector3 position = item.transform.position;
         Quaternion rotation = item.transform.rotation;
@@ -1956,13 +1961,14 @@ internal class VRHandItems : MonoBehaviour
         ItemInstanceData data = item.data;
         string name = item.name;
 
+        VRItemOwnership.Log($"respawning {VRItemOwnership.Describe(item)} as a dropped item");
         PhotonNetwork.Destroy(item.photonView);
         GameObject spawned = PhotonNetwork.IsMasterClient
             ? PhotonNetwork.InstantiateItemRoom(prefab.gameObject.name, position, rotation)
             : PhotonNetwork.Instantiate("0_Items/" + prefab.gameObject.name, position, rotation, 0);
         PhotonView view = spawned != null ? spawned.GetComponent<PhotonView>() : null;
         if (view == null)
-            return;
+            return null;
 
         if (data != null)
             view.RPC("SetItemInstanceDataRPC", RpcTarget.All, data);
@@ -1970,10 +1976,11 @@ internal class VRHandItems : MonoBehaviour
         float step = Time.fixedDeltaTime;
         if (step > 0f)
             view.RPC("ApplyForceRPC", RpcTarget.All, velocity / step, spin / step);
-        if (GameUtils.instance != null)
+        if (GameUtils.instance != null && character != null)
             GameUtils.instance.IgnoreCollisions(character.gameObject, spawned, 0.5f);
 
         Log($"'{name}' left the hands - respawned as a dropped item so every player sees it fall");
+        return spawned.GetComponent<Item>();
     }
 
     private static void RestoreRightHold(Character character, Item item)
@@ -2107,6 +2114,28 @@ internal class VRHandItems : MonoBehaviour
             item.rig.angularVelocity = Vector3.zero;
         }
 
+        if (CanRespawn(item))
+        {
+            Vector3 from = item.transform.position;
+            Item thrown = RespawnForOthers(character, item);
+            if (thrown != null)
+            {
+                thrown.photonView.RPC("RPC_SetThrownData", RpcTarget.All, character.photonView.ViewID, charge);
+                if (!PhotonNetwork.IsMasterClient)
+                    VRItemOwnership.Track(thrown, false, $"thrown as a new item from {VRItemOwnership.Pos(from)} at {velocity.magnitude:F1} m/s");
+                else
+                    VRItemOwnership.Log($"thrown as a new item: {VRItemOwnership.Describe(thrown)} at {velocity.magnitude:F1} m/s");
+                character.refs.afflictions?.UpdateWeight();
+                Log($"threw '{thrown.name}' as a new item at {velocity.magnitude:F1}m/s charge={charge:F2}");
+                return;
+            }
+
+            VRItemOwnership.Log($"throw: the new item did not spawn ({VRItemOwnership.Describe(item)})");
+            character.refs.afflictions?.UpdateWeight();
+            return;
+        }
+
+        VRItemOwnership.Track(item, true, "thrown live (no respawn possible)");
         item.photonView.RPC("RPC_SetThrownData", RpcTarget.All, character.photonView.ViewID, charge);
         item.GetComponent<ItemPhysicsSyncer>()?.ForceSyncForFrames();
 
@@ -2126,11 +2155,11 @@ internal class VRHandItems : MonoBehaviour
 
     public static bool RunVanillaInteract(Character interactor, Item item)
     {
-        if (instance == null || !Enabled || item == null || bypass == item)
+        if (instance == null || !Enabled || item == null || bypass == item || item is Backpack || !IsGrabbable(item))
+        {
+            VRItemOwnership.BeforePickup(item);
             return true;
-
-        if (item is Backpack || !IsGrabbable(item))
-            return true;
+        }
 
         if (ActingHand == false)
         {
@@ -2139,7 +2168,10 @@ internal class VRHandItems : MonoBehaviour
         }
 
         if (!CanPickUp(interactor, item))
+        {
+            VRItemOwnership.BeforePickup(item);
             return true;
+        }
 
         instance.RequestRight(interactor, item);
         return false;

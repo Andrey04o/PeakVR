@@ -254,6 +254,9 @@ internal static class VRRemoteGrip
     private static void Release(Character character, Hold hold, BodypartType part, bool isKept)
     {
         Item item = hold.Item;
+        if (item != null && character != null && character.photonView != null)
+            VRItemOwnership.Log($"VR player {character.photonView.OwnerActorNr} {(part == BodypartType.Hand_L ? "left" : "right")} hand"
+                + $" let go of {VRItemOwnership.Describe(item)} at {VRItemOwnership.Pos(item.transform.position)}{(isKept ? ", kept by the other hand" : "")}");
         bool isCurrent = item != null && character != null && character.data != null && character.data.currentItem == item;
 
         if (part == BodypartType.Hand_L)
