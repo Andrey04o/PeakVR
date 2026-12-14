@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0
+
+- Added: HTC Vive wand support (not tested on a real Vive)
+
+<img src="https://github.com/Andrey04o/PeakVR/blob/main/vive%20hands%20controls.jpg?raw=true" alt="HTC Vive wands controls" width="400">
+
+- Added: Hand climbing moves you less with low stamina
+- Fixed: Holding on to a ceiling with no stamina left
+- Fixed: Items no longer duplicate in multiplayer after a VR hand lets go of them (thanks to Dobutsu, [peak-quest-vr v0.1.4](https://github.com/Dobutsu/peak-quest-vr/releases/tag/v0.1.4))
+- Fixed: Players without the mod now see VR throws fly correctly instead of the item floating in place (thanks to Dobutsu, [peak-quest-vr v0.1.4](https://github.com/Dobutsu/peak-quest-vr/releases/tag/v0.1.4))
+
 ## 2.0.0
 
 - Added: Hand climbing

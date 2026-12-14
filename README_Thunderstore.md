@@ -10,6 +10,8 @@ It brings your head and hands into VR with motion controls, and since 2.0.0 adds
 
 Forked from [LCVR](https://github.com/DaXcess/LCVR) by DaXcess.
 
+### [peak-quest-vr](https://github.com/Dobutsu/peak-quest-vr) by Dobutsu - a standalone version to run PEAK on Quest 3 / 3S
+
 # Videos
 
 - [PeakVR 2.0.0 trailer](https://www.youtube.com/watch?v=DHC-QOf50gQ)
